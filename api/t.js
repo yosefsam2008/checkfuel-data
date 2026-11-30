@@ -1,6 +1,6 @@
 // GET /t/<id> (rewritten to /api/t?id=<id>): the passenger's page for a shared trip bill. One look says how much to send
 // the driver; one tap opens Bit or PayBox; "שילמתי" tells the driver's app. Server-rendered so chat previews show the sum.
-import { isBillId, loadBill, paidCount } from './_bill.js';
+import { isBillId, loadBill, paidCount, paidNames } from './_bill.js';
 import { limited } from './_lib.js';
 
 const STORE = 'https://checkfuel-seven.vercel.app';
@@ -51,6 +51,9 @@ body{background:#F3F5F1;color:#0B1410;font-family:system-ui,-apple-system,"Segoe
 .paid{background:#fff;border:1px solid #E2E7E1;border-radius:20px;padding:16px;display:flex;flex-direction:column;gap:12px}
 .status{font-size:15px;font-weight:600}
 .status small{display:block;font-size:13px;font-weight:400;color:#5B6660;margin-top:2px}
+.names{font-size:14px;color:#0A7A43;font-weight:600}.names:empty{display:none}
+.name{height:48px;border-radius:14px;border:1px solid #E2E7E1;background:#F3F5F1;padding:0 14px;font:inherit;font-size:16px;color:#0B1410;width:100%}
+.name[hidden]{display:none}
 #paid.on{background:#EAF9F0;border-color:#9FD9B5;color:#0A7A43}
 footer{margin-top:auto;padding-top:16px;text-align:center;font-size:13px;color:#5B6660;line-height:1.7}
 footer a{color:#0A7A43;font-weight:700}
@@ -70,7 +73,8 @@ ${body}
 </div>${data ? `<script type="application/json" id="d">${JSON.stringify(data).replace(/</g, '\\u003c')}</script><script>${SCRIPT}</script>` : ''}</body></html>`;
 }
 
-// browser side: the app links per platform, and the "שילמתי" toggle (a random token per browser, kept in localStorage)
+// browser side: the app links per platform, and the "שילמתי" toggle (one random token and the typed name per browser,
+// kept in localStorage for every bill; whether this browser marked this bill comes from the server)
 const SCRIPT = `(function(){
 var D=JSON.parse(document.getElementById('d').textContent),A=${JSON.stringify(APPS)};
 var ua=navigator.userAgent,android=/Android/i.test(ua),ios=/iPhone|iPad|iPod/i.test(ua)||(/Macintosh/.test(ua)&&'ontouchend' in document);
@@ -81,23 +85,27 @@ Object.keys(A).forEach(function(k){
   el.href=k==='bit'?'bit://':a.ios;
   if(k==='bit')el.addEventListener('click',function(){var t=Date.now();setTimeout(function(){if(!document.hidden&&Date.now()-t<3000)location.href=a.ios},1600)});
 });
-var KEY='cf-bill-'+D.id,me;try{me=JSON.parse(localStorage.getItem(KEY))}catch(e){}
-if(!me||!me.token)me={token:(crypto.randomUUID?crypto.randomUUID():String(Date.now())+Math.random().toString(36).slice(2)),paid:false};
-var btn=document.getElementById('paid'),st=document.getElementById('status'),busy=false;
-function render(){btn.textContent=me.paid?'סימנת ששילמת · הקשה מבטלת':'שילמתי';btn.className='btn'+(me.paid?' on':'');btn.setAttribute('aria-pressed',me.paid)}
+var me={token:'',paid:false,name:''};
+try{me.token=localStorage.getItem('cf-token')||'';me.name=localStorage.getItem('cf-name')||''}catch(e){}
+if(!/^[A-Za-z0-9-]{8,64}$/.test(me.token)){me.token=crypto.randomUUID?crypto.randomUUID():'t'+Date.now()+Math.random().toString(36).slice(2,12);try{localStorage.setItem('cf-token',me.token)}catch(e){}}
+var btn=document.getElementById('paid'),st=document.getElementById('status'),nm=document.getElementById('names'),inp=document.getElementById('name'),busy=false;
+inp.value=me.name;
+function render(){btn.textContent=me.paid?'סימנת ששילמת · הקשה מבטלת':'שילמתי';btn.className='btn'+(me.paid?' on':'');btn.setAttribute('aria-pressed',me.paid);inp.hidden=me.paid}
 render();
+fetch('/api/bill/paid?id='+D.id+'&token='+encodeURIComponent(me.token)).then(function(r){return r.json()}).then(function(j){me.paid=!!j.mine;render()}).catch(function(){});
 btn.addEventListener('click',function(){
-  if(busy)return;busy=true;var next=!me.paid;
-  fetch('/api/bill/paid',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:D.id,token:me.token,paid:next})})
+  if(busy)return;busy=true;var next=!me.paid,name=inp.value.replace(/\\s+/g,' ').trim().slice(0,20);
+  if(next&&name){me.name=name;try{localStorage.setItem('cf-name',name)}catch(e){}}
+  fetch('/api/bill/paid',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:D.id,token:me.token,paid:next,name:next?name:''})})
   .then(function(r){return r.ok?r.json():Promise.reject(r.status)})
-  .then(function(j){me.paid=next;try{localStorage.setItem(KEY,JSON.stringify(me))}catch(e){}st.firstChild.textContent=label(j.paid);render()})
+  .then(function(j){me.paid=next;st.firstChild.textContent=label(j.paid);nm.textContent=j.names&&j.names.length?'שילמו: '+j.names.join(', '):'';render()})
   .catch(function(){st.firstChild.textContent='לא הצלחנו לשמור. נסו שוב'})
   .then(function(){busy=false});
 });
 function label(n){return n>=D.payers?'כולם שילמו. תודה!':n===0?(D.payers===1?'עוד לא סומן תשלום':'עוד אף אחד מ־'+D.payers+' הנוסעים לא סימן ששילם'):n+' מתוך '+D.payers+' כבר שילמו'}
 })()`;
 
-export function renderBill(id, bill, paid) {
+export function renderBill(id, bill, paid, names = []) {
   const payers = bill.people - 1;
   const route = bill.from && bill.to ? `${esc(bill.from)} ← ${esc(bill.to)}` : 'חשבון הדלק של הנסיעה';
   const meta = [`${ltr(money(bill.km))} ק״מ`, bill.roundTrip && 'הלוך-חזור', bill.toll > 0 && 'כולל כביש 6'].filter(Boolean).join(' · ');
@@ -114,7 +122,9 @@ export function renderBill(id, bill, paid) {
 <a class="btn primary" id="bit" href="#">לתשלום בביט</a>
 <a class="btn" id="paybox" href="#">לתשלום בפייבוקס</a>
 <p class="hint">באפליקציה בוחרים את הנהג ומקלידים ${each}</p>
-<section class="paid"><p class="status" id="status">${statusText(paid, payers)}<small>אחרי שהעברתם, סמנו כאן כדי שהנהג יראה</small></p>
+<section class="paid"><p class="status" id="status">${statusText(paid, payers)}<small>אחרי שהעברתם, סמנו כאן כדי שהנהג יראה מי שילם</small></p>
+<p class="names" id="names">${names.length ? `שילמו: ${names.map(esc).join(', ')}` : ''}</p>
+<input class="name" id="name" maxlength="20" autocomplete="given-name" placeholder="השם שלך, כדי שהנהג יידע" aria-label="השם שלך">
 <button class="btn" id="paid" type="button">שילמתי</button></section>`,
   });
 }
@@ -129,7 +139,15 @@ const gone = () =>
 export async function GET(req) {
   if (limited(req)) return new Response('Too many requests', { status: 429 });
   const id = new URL(req.url).searchParams.get('id');
-  const bill = isBillId(id) ? await loadBill(id) : null;
+  let bill = isBillId(id) ? await loadBill(id) : null;
+  // the driver re-shared with a change: the old link opens the current bill (a few hops at most)
+  let current = id;
+  for (let hop = 0; bill?.replacedBy && isBillId(bill.replacedBy) && hop < 5; hop++) {
+    current = bill.replacedBy;
+    bill = await loadBill(current);
+  }
   if (!bill) return new Response(gone(), { status: 404, headers: HEADERS });
-  return new Response(renderBill(id, bill, await paidCount(id, bill.people)), { headers: HEADERS });
+  if (current !== id) return new Response(null, { status: 302, headers: { Location: `/t/${current}`, 'Cache-Control': 'no-store' } });
+  const [paid, names] = await Promise.all([paidCount(current, bill.people), paidNames(current)]);
+  return new Response(renderBill(current, bill, paid, names), { headers: HEADERS });
 }

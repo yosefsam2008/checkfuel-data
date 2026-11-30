@@ -39,6 +39,13 @@ export function parseBill(body, now = Date.now()) {
 
 const billKey = (id) => `bill:${id}`;
 const paidKey = (id) => `bill:${id}:paid`;
+const namesKey = (id) => `bill:${id}:names`; // token -> the first name the passenger typed next to "שילמתי"
+
+/** a passenger's name as typed: trimmed, one line, at most 20 characters; '' when none */
+export const cleanName = (v) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, 20) : '');
+
+/** the driver's app keeps this to update its own bill later; never shown on the page */
+export const newKey = () => newId() + newId();
 
 /** stored -> true; no KV configured or KV down -> false */
 export const saveBill = async (id, bill) => (await kv(['SET', billKey(id), JSON.stringify(bill), 'EX', TTL, 'NX'])) === 'OK';
@@ -58,10 +65,39 @@ export async function paidCount(id, people = MAX_PEOPLE) {
   return Math.min(n, people - 1);
 }
 
-/** marks or unmarks one browser's token; returns the new count, or null when KV failed */
-export async function setPaid(id, token, paid, people) {
+/** the names of those who marked "שילמתי" and typed one, oldest first */
+export async function paidNames(id) {
+  const r = await kv(['HVALS', namesKey(id)]);
+  return Array.isArray(r) ? r.filter((n) => typeof n === 'string' && n).slice(0, MAX_PEOPLE) : [];
+}
+
+export const isMine = async (id, token) => Number(await kv(['SISMEMBER', paidKey(id), token])) === 1;
+
+/** marks or unmarks one browser's token (with its name); returns the new count, or null when KV failed */
+export async function setPaid(id, token, paid, people, name = '') {
   const r = await kv([paid ? 'SADD' : 'SREM', paidKey(id), token]);
   if (r == null) return null;
-  if (paid) await kv(['EXPIRE', paidKey(id), TTL]); // the set lives as long as the bill, give or take a day
+  if (paid) {
+    await kv(['EXPIRE', paidKey(id), TTL]); // the set lives as long as the bill, give or take a day
+    if (name) await kv(['HSET', namesKey(id), token, name]);
+    else await kv(['HDEL', namesKey(id), token]);
+    await kv(['EXPIRE', namesKey(id), TTL]);
+  } else await kv(['HDEL', namesKey(id), token]);
   return paidCount(id, people);
+}
+
+/** The driver re-shared with a change (more passengers, another route): whoever already marked "שילמתי" moves to the
+ * new bill, and the old link forwards there. Only with the key the old bill was created with. */
+export async function replaceBill(oldId, key, newId_) {
+  const old = await loadBill(oldId);
+  if (!old || typeof key !== 'string' || old.key !== key) return false;
+  await kv(['SUNIONSTORE', paidKey(newId_), paidKey(oldId)]);
+  await kv(['EXPIRE', paidKey(newId_), TTL]);
+  const names = await kv(['HGETALL', namesKey(oldId)]); // [token, name, token, name, ...]
+  if (Array.isArray(names) && names.length) {
+    await kv(['HSET', namesKey(newId_), ...names]);
+    await kv(['EXPIRE', namesKey(newId_), TTL]);
+  }
+  await kv(['SET', billKey(oldId), JSON.stringify({ ...old, replacedBy: newId_ }), 'KEEPTTL']);
+  return true;
 }
