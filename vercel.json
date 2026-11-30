@@ -1,3 +1,6 @@
 {
-  "rewrites": [{ "source": "/prices.json", "destination": "/api/prices" }]
+  "rewrites": [
+    { "source": "/prices.json", "destination": "/api/prices" },
+    { "source": "/t/:id", "destination": "/api/t?id=:id" }
+  ]
 }

@@ -11,7 +11,7 @@ export const preflight = () => new Response(null, { status: 204, headers: CORS }
 const KV_URL = process.env.UPSTASH_REDIS_REST_URL ?? process.env.KV_REST_API_URL;
 const KV_TOKEN = process.env.UPSTASH_REDIS_REST_TOKEN ?? process.env.KV_REST_API_TOKEN;
 
-async function kv(command) {
+export async function kv(command) {
   if (!KV_URL || !KV_TOKEN) return null;
   try {
     const res = await fetch(KV_URL, {
