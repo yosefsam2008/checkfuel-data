@@ -102,6 +102,11 @@ btn.addEventListener('click',function(){
   .catch(function(){st.firstChild.textContent='לא הצלחנו לשמור. נסו שוב'})
   .then(function(){busy=false});
 });
+// live: the count and names every 15s while the page is on screen (and on coming back to it), until everyone paid
+var done=false;
+function show(n,w){st.firstChild.textContent=label(n);nm.textContent=w&&w.length?'שילמו: '+w.join(', '):'';if(n>=D.payers)done=true}
+function refresh(){if(done||document.hidden)return;fetch('/api/bill?ids='+D.id).then(function(r){return r.json()}).then(function(j){var n=j.paid&&j.paid[D.id];if(typeof n==='number')show(n,j.names&&j.names[D.id])}).catch(function(){})}
+setInterval(refresh,15000);document.addEventListener('visibilitychange',refresh);
 function label(n){return n>=D.payers?'כולם שילמו. תודה!':n===0?(D.payers===1?'עוד לא סומן תשלום':'עוד אף אחד מ־'+D.payers+' הנוסעים לא סימן ששילם'):n+' מתוך '+D.payers+' כבר שילמו'}
 })()`;
 
