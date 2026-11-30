@@ -65,7 +65,7 @@ export async function paidCount(id, people = MAX_PEOPLE) {
   return Math.min(n, people - 1);
 }
 
-/** the names of those who marked "שילמתי" and typed one, oldest first */
+/** the names of those who marked "שילמתי" and typed one (in hash order, not by when they paid) */
 export async function paidNames(id) {
   const r = await kv(['HVALS', namesKey(id)]);
   return Array.isArray(r) ? r.filter((n) => typeof n === 'string' && n).slice(0, MAX_PEOPLE) : [];
