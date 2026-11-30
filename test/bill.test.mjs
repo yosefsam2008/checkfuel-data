@@ -66,7 +66,7 @@ test('create -> page -> mark paid -> status', async () => {
   assert.equal(payers, 2);
 
   const html = await (await billPage(req(`/api/t?id=${id}`))).text();
-  assert.ok(html.includes('כפר סבא ← באר שבע') && html.includes('כולל כביש 6') && html.includes('29'));
+  assert.ok(html.includes('כפר סבא ← באר שבע') && html.includes('כביש 6') && html.includes('aria-label="29 שקלים"'));
   assert.ok(html.includes('og:title') && html.includes('₪29 לכל אחד'));
 
   const tap = (token, paid) => markPaid(req('/api/bill/paid', { id, token, paid })).then((x) => x.json()).then((j) => ({ paid: j.paid }));
@@ -111,7 +111,7 @@ test('names: shown to everyone, gone on undo; each browser learns its own mark',
   assert.deepEqual(await tap('token-dana-1', true, '  דנה   כהן '), { paid: 1, names: ['דנה כהן'] });
   assert.deepEqual(await tap('token-yoni-2', true, ''), { paid: 2, names: ['דנה כהן'] }, 'no name: counted, not named');
   const html = await (await billPage(req(`/api/t?id=${id}`))).text();
-  assert.ok(html.includes('שילמו: דנה כהן'));
+  assert.ok(html.includes('"names":["דנה כהן"]'), 'the seats get the names');
   assert.ok(!html.includes(key), 'the key never reaches the page');
   assert.deepEqual(await tap('token-dana-1', false, 'דנה'), { paid: 1, names: [] }, 'undo removes the name');
   const me = (token) => mine(req(`/api/bill/paid?id=${id}&token=${token}`)).then((x) => x.json());
@@ -131,7 +131,7 @@ test('replace: payers move to the new bill, the old link forwards; a wrong key c
   assert.equal(old.status, 302);
   assert.equal(old.headers.get('location'), `/t/${second.id}`);
   const html = await (await billPage(req(`/api/t?id=${second.id}`))).text();
-  assert.ok(html.includes('1 מתוך 3 כבר שילמו') && html.includes('שילמו: דנה'), 'Dana does not have to mark again');
+  assert.ok(html.includes('1 מתוך 3 כבר שילמו') && html.includes('"names":["דנה"]'), 'Dana does not have to mark again');
 
   const stranger = await (await create(req('/api/bill', { ...TRIP, replaces: { id: second.id, key: 'not-the-key' } }))).json();
   assert.equal((await billPage(req(`/api/t?id=${second.id}`))).status, 200, 'still its own page');
