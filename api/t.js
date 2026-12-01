@@ -1,7 +1,8 @@
-// GET /t/<id> (rewritten to /api/t?id=<id>): the passenger's page for a shared trip bill, built as the ride's fuel-pump
-// receipt. One look says how much to send the driver; one tap opens Bit or PayBox; "שילמתי" stamps the receipt, fills the
-// passenger's seat and tells the driver's app. Server-rendered so chat previews show the sum; the seats and the live
-// count come from the small script at the bottom.
+// GET /t/<id> (rewritten to /api/t?id=<id>): the passenger's page for a shared trip bill.
+// Built around one thing: the car, drawn from above, with a seat for everyone in the ride. The driver sits at the wheel;
+// a passenger's seat turns green (with their initial) when they mark "שילמתי"; when every seat is green the headlights
+// come on. The amount sits above it in the app's dark panel, the Bit button stays under the thumb in a bottom bar.
+// Server-rendered so chat previews show the sum; the car, the live count and the buttons come from the script below.
 import { isBillId, loadBill, paidCount, paidNames } from './_bill.js';
 import { limited } from './_lib.js';
 
@@ -34,98 +35,103 @@ const HEADERS = {
     "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
 };
 
-// The app's palette (constants/colors.ts) and font. Rubik is subset to Hebrew + Latin (17 KB a weight, public/fonts).
+// The app's palette (constants/colors.ts) and font, light and dark. Rubik is subset to Hebrew + Latin (public/fonts).
 const CSS = `
 @font-face{font-family:Rubik;src:url(/fonts/rubik-400.woff2) format('woff2');font-weight:400;font-display:swap}
 @font-face{font-family:Rubik;src:url(/fonts/rubik-500.woff2) format('woff2');font-weight:500;font-display:swap}
 @font-face{font-family:Rubik;src:url(/fonts/rubik-700.woff2) format('woff2');font-weight:700;font-display:swap}
 @font-face{font-family:Rubik;src:url(/fonts/rubik-800.woff2) format('woff2');font-weight:800;font-display:swap}
-:root{--mist:#F3F5F1;--paper:#fff;--ink:#0B1410;--ink2:#17231D;--muted:#5B6660;--mutedInk:#9FB0A6;--line:#E2E7E1;--dash:#CBD3C9;--accent:#40D63C;--green:#0A7A43;--tint:#EAF9F0}
+:root{color-scheme:light dark;
+ --bg:#F3F5F1;--surface:#FFFFFF;--text:#0B1410;--muted:#5B6660;--line:#E2E7E1;--panel:#0B1410;--panelMuted:#9FB0A6;
+ --accent:#40D63C;--green:#0A7A43;--onAccent:#0B1410;
+ --body:#FFFFFF;--stroke:#0B1410;--glass:#DCE5E0;--floor:#EEF1EC;--free:#E5EAE3;--wait:#AAB5AE;--tyre:#0B1410;--lamp:#E2E7E1;--beam:#FFE58A}
+@media (prefers-color-scheme:dark){:root{
+ --bg:#0B1410;--surface:#131D18;--text:#EEF3EF;--muted:#9FB0A6;--line:#24322B;--panel:#17231D;--panelMuted:#9FB0A6;
+ --green:#5BE157;--body:#131D18;--stroke:#C9D4CD;--glass:#2A3A31;--floor:#18241E;--free:#1F2C25;--wait:#5D6B63;--tyre:#000;--lamp:#2A3A31;--beam:#FFE58A}}
 *{box-sizing:border-box;margin:0}
 html{-webkit-text-size-adjust:100%}
-body{background:var(--mist);color:var(--ink);font:400 15px/1.45 Rubik,system-ui,-apple-system,"Segoe UI",Arial,sans-serif}
-.wrap{max-width:430px;margin:0 auto;padding:18px 16px 28px;display:flex;flex-direction:column;min-height:100vh}
-.logo{direction:ltr;text-align:left;font-size:21px;font-weight:500;letter-spacing:-.4px;padding:2px 4px 16px}
-.logo b{font-weight:700;color:#22A321}
+body{background:var(--bg);color:var(--text);font:400 15px/1.5 Rubik,system-ui,-apple-system,"Segoe UI",Arial,sans-serif}
+.wrap{max-width:440px;margin:0 auto;padding:16px 20px calc(118px + env(safe-area-inset-bottom))}
 .num{font-variant-numeric:tabular-nums}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 
-/* the receipt: white paper with a torn edge, shadow that follows the edge */
-.slip{filter:drop-shadow(0 1px 0 var(--line)) drop-shadow(0 14px 22px rgba(11,20,16,.07))}
-.receipt{position:relative;background:var(--paper);border-radius:20px 20px 0 0;padding:20px 20px 18px}
-.tear{height:10px;margin-top:-1px;background:radial-gradient(circle at 50% 100%,transparent 5.5px,var(--paper) 6px) 0 0/14px 100% repeat-x}
-.head{display:flex;justify-content:space-between;align-items:baseline;font-size:13px;color:var(--muted)}
-.head b{font-weight:500;color:var(--ink)}
-.route{font-size:23px;font-weight:800;line-height:1.25;letter-spacing:-.2px;margin-top:14px}
-.meta{color:var(--muted);font-size:14px;margin-top:4px}
-.cut{border:0;border-top:1.5px dashed var(--dash);margin:16px 0}
-.items{position:relative}
-.row{display:flex;justify-content:space-between;align-items:baseline;padding:3px 0}
-.row span:first-child{color:var(--muted)}
-.row.total{font-weight:700;padding-top:8px}
-.row.total span:first-child{color:var(--ink)}
+.top{display:flex;justify-content:space-between;align-items:center;padding-bottom:22px}
+.logo{direction:ltr;font-size:20px;font-weight:500;letter-spacing:-.4px}
+.logo b{font-weight:700;color:#22A321}
+.date{font-size:13px;color:var(--muted)}
+h1{font-size:30px;line-height:1.15;font-weight:800;letter-spacing:-.5px;text-wrap:balance}
+.meta{color:var(--muted);margin-top:6px}
 
-/* the pump counter */
-.pump{background:var(--ink);color:#fff;border-radius:16px;padding:14px 18px 16px;margin-top:16px}
-.pump p{font-size:13px;color:var(--mutedInk)}
-.amt{direction:ltr;display:flex;align-items:flex-end;justify-content:flex-end;gap:2px;font-weight:800;font-size:60px;line-height:1;height:62px;margin-top:6px}
-.amt .sh{color:var(--accent);font-size:30px;font-weight:700;margin-right:1px;line-height:1.5}
+/* the amount: the app's dark result panel, digits that roll in once like the pump's counter */
+.owe{background:var(--panel);color:#fff;border-radius:22px;padding:18px 20px 16px;margin-top:20px}
+.owe p{color:var(--panelMuted);font-size:14px}
+.amt{direction:ltr;display:flex;align-items:flex-end;justify-content:flex-end;font-weight:800;font-size:68px;line-height:1;height:70px;margin-top:4px}
+.amt .sh{color:var(--accent);font-size:32px;font-weight:700;margin-right:2px;line-height:1.55}
 .d{display:inline-block;height:1em;overflow:hidden}
 .c{display:flex;flex-direction:column;transform:translateY(calc(var(--n) * -1em));transition:transform .7s cubic-bezier(.2,.8,.2,1) calc(var(--i) * 70ms)}
 .c span{height:1em;line-height:1em}
 .zero .c{transform:translateY(0);transition:none}
+.owe .split{border-top:1px solid #1E2B24;margin-top:14px;padding-top:12px;font-size:14px}
+.how{font-size:13px;color:var(--muted);margin-top:10px}
 
-/* seats: one per person in the car; the driver's is fixed, each passenger's fills when they mark */
-.seats-h{display:flex;justify-content:space-between;align-items:baseline;margin-top:18px}
-.seats-h b{font-weight:700;font-size:15px}
-.seats-h span{font-size:13px;color:var(--muted)}
-.seats{display:flex;flex-wrap:wrap;gap:10px 6px;margin-top:12px}
-.seat{width:58px;display:flex;flex-direction:column;align-items:center;gap:6px}
-.dot{width:46px;height:46px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:18px;border:1.5px dashed var(--dash);color:var(--muted)}
-.seat.driver .dot{background:var(--ink);border:0;color:#fff}
-.seat.paid .dot{background:var(--accent);border:0;color:var(--ink)}
-.seat.pop .dot{animation:pop .32s cubic-bezier(.2,.9,.3,1.25)}
-.seat small{font-size:12px;color:var(--muted);max-width:58px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.seat.paid small{color:var(--ink);font-weight:500}
-@keyframes pop{from{transform:scale(.55)}to{transform:scale(1)}}
+/* the car, from above */
+.ride{margin-top:22px;display:flex;flex-direction:column;align-items:center;position:relative;z-index:0}
+.owe,.how,h1,.meta{position:relative;z-index:1}
+.ride svg{width:min(228px,60vw);height:auto;overflow:visible}
+.shell{fill:var(--body);stroke:var(--stroke);stroke-width:2;stroke-linejoin:round}
+.glass{fill:var(--glass)}
+.floor{fill:var(--floor)}
+.tyre{fill:var(--tyre)}
+.lamp{fill:var(--lamp);transition:fill .5s}
+.wheel{fill:var(--stroke)}
+.beams{opacity:0;transition:opacity .8s .15s}
+.all .beams{opacity:1}
+.all .lamp{fill:var(--beam)}
+.seat rect{transition:fill .3s}
+.seat text{font:700 17px Rubik,system-ui,sans-serif;text-anchor:middle;dominant-baseline:central}
+.seat.free rect{fill:var(--free)}
+.seat.wait rect{fill:var(--body);stroke:var(--wait);stroke-width:1.6;stroke-dasharray:4 3.5}
+.seat.paid rect{fill:var(--accent)}
+.seat.paid text,.seat.paid path{fill:var(--onAccent);stroke:none}
+.seat.paid path.tick{fill:none;stroke:var(--onAccent);stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round}
+.seat.driver rect{fill:var(--stroke)}
+.seat.driver text{fill:var(--body);font-size:11px;font-weight:500}
+.pop{transform-box:fill-box;transform-origin:center;animation:pop .34s cubic-bezier(.2,.9,.3,1.3) both}
+@keyframes pop{from{transform:scale(.4)}to{transform:scale(1)}}
+.draw .shell{stroke-dasharray:1;animation:draw 1s cubic-bezier(.5,0,.2,1) both}
+.draw .fade{animation:fade .45s .55s both}
+@keyframes draw{from{stroke-dashoffset:1;fill-opacity:0}70%{fill-opacity:0}to{stroke-dashoffset:0;fill-opacity:1}}
+@keyframes fade{from{opacity:0}}
+.who{text-align:center;margin-top:16px;font-size:17px;font-weight:700;text-wrap:balance}
+.left{text-align:center;color:var(--muted);margin-top:2px}
 
-/* the stamp that lands on the receipt */
-.stamp{position:absolute;left:50%;top:50%;translate:-50% -50%;rotate:-9deg;border:2.5px solid var(--green);color:var(--green);border-radius:10px;padding:3px 14px 4px;font-weight:800;font-size:22px;letter-spacing:.02em;white-space:nowrap;opacity:0;pointer-events:none;mix-blend-mode:multiply}
-.stamp.on{opacity:.88}
-.stamp.land{animation:stamp .34s cubic-bezier(.2,.9,.3,1.2)}
-@keyframes stamp{from{opacity:0;scale:1.7;rotate:-16deg}to{opacity:.88;scale:1;rotate:-9deg}}
-
-/* actions */
-.pay{display:flex;flex-direction:column;gap:10px;margin-top:22px}
-.btn{display:flex;align-items:center;justify-content:center;gap:10px;height:56px;border-radius:16px;font:700 17px Rubik,system-ui,sans-serif;text-decoration:none;color:var(--ink);background:var(--paper);border:1px solid var(--line);width:100%;cursor:pointer;transition:transform .1s}
+/* "שילמתי" */
+.mark{background:var(--surface);border:1px solid var(--line);border-radius:22px;padding:18px;margin-top:30px;display:flex;flex-direction:column;gap:12px}
+.mark h2{font-size:17px;font-weight:700}
+.mark p{font-size:14px;color:var(--muted);margin-top:2px}
+.name{height:52px;border-radius:14px;border:1px solid var(--line);background:var(--bg);padding:0 16px;font:400 16px Rubik,system-ui,sans-serif;color:var(--text);width:100%}
+.mark [hidden]{display:none}
+.btn{display:flex;align-items:center;justify-content:center;gap:8px;height:54px;border-radius:16px;font:700 17px Rubik,system-ui,sans-serif;text-decoration:none;color:var(--text);background:var(--surface);border:1px solid var(--line);width:100%;cursor:pointer;transition:transform .1s}
 .btn:active{transform:scale(.98)}
-.btn:focus-visible,.name:focus-visible{outline:3px solid #22A321;outline-offset:2px}
-.btn.bit{background:var(--accent);border-color:var(--accent);height:60px;font-size:18px}
-.btn.ink{background:var(--ink);border-color:var(--ink);color:#fff}
-.btn svg{flex:none}
-.hint{font-size:13px;color:var(--muted);text-align:center}
-.mark{background:var(--paper);border:1px solid var(--line);border-radius:18px;padding:16px;margin-top:14px;display:flex;flex-direction:column;gap:12px}
-.mark h2{font-size:16px;font-weight:700}
-.mark p{font-size:13px;color:var(--muted);margin-top:2px}
-.name{height:50px;border-radius:14px;border:1px solid var(--line);background:var(--mist);padding:0 14px;font:400 16px Rubik,system-ui,sans-serif;color:var(--ink);width:100%}
-.name[hidden],.mark [hidden]{display:none}
-.undo{background:none;border:0;font:500 14px Rubik,system-ui,sans-serif;color:var(--green);text-decoration:underline;cursor:pointer;padding:6px;align-self:center}
+.btn:focus-visible,.name:focus-visible,.undo:focus-visible,.about a:focus-visible{outline:3px solid #22A321;outline-offset:2px}
+.btn.solid{background:var(--text);border-color:var(--text);color:var(--bg)}
+.btn.bit{background:var(--accent);border-color:var(--accent);color:var(--onAccent);flex:1;height:56px;font-size:18px}
+.btn.pb{width:auto;padding:0 18px;height:56px;font-size:15px}
+.undo{background:none;border:0;font:500 14px Rubik,system-ui,sans-serif;color:var(--green);text-decoration:underline;cursor:pointer;padding:8px;align-self:center}
 .done h2{color:var(--green)}
 
-/* where this came from */
-.about{margin-top:28px;padding-top:18px;border-top:1px solid var(--line);display:flex;align-items:center;gap:14px}
+/* the pay bar: under the thumb until this passenger (or everyone) has paid */
+.dock{position:fixed;inset-inline:0;bottom:0;background:var(--surface);border-top:1px solid var(--line);padding:12px 20px calc(12px + env(safe-area-inset-bottom));transition:transform .35s cubic-bezier(.2,.8,.2,1)}
+.dock div{max-width:400px;margin:0 auto;display:flex;gap:10px}
+.dock.away{transform:translateY(110%)}
+
+.about{margin-top:36px;padding-top:20px;border-top:1px solid var(--line);display:flex;align-items:center;gap:16px}
 .about div{flex:1}
-.about b{display:block;font-size:14px;font-weight:700}
+.about b{display:block;font-weight:700}
 .about span{font-size:13px;color:var(--muted)}
-.about a{flex:none;height:40px;padding:0 16px;border-radius:999px;background:var(--ink);color:#fff;font-weight:700;font-size:14px;display:flex;align-items:center;text-decoration:none}
+.about a{flex:none;height:42px;padding:0 18px;border-radius:999px;border:1px solid var(--line);color:var(--text);font-weight:700;font-size:14px;display:flex;align-items:center;text-decoration:none}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 `;
-
-const SVG = {
-  wheel: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.2"/><path d="M12 14.2V21M9.9 11.3 3.6 9.6M14.1 11.3l6.3-1.7"/></svg>',
-  check: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5 10 17l9-10"/></svg>',
-  out: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5m6-6-6 6 6 6"/></svg>',
-};
 
 /** "29.5" -> rolling digit columns like the pump's counter (the final value without the script) */
 function counter(value) {
@@ -139,26 +145,26 @@ function counter(value) {
     .join('');
 }
 
-function page({ title, description, body, data }) {
+function page({ title, description, body, data, dock = '' }) {
   return `<!doctype html><html lang="he" dir="rtl"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="robots" content="noindex"><meta name="theme-color" content="#F3F5F1">
+<meta name="robots" content="noindex"><meta name="theme-color" content="#F3F5F1" media="(prefers-color-scheme: light)"><meta name="theme-color" content="#0B1410" media="(prefers-color-scheme: dark)">
 <title>${esc(title)}</title>
 <meta property="og:title" content="${esc(title)}"><meta property="og:description" content="${esc(description)}">
 <meta property="og:type" content="website"><meta property="og:site_name" content="CheckFuel">
 <link rel="preload" href="/fonts/rubik-800.woff2" as="font" type="font/woff2" crossorigin>
-<style>${CSS}</style></head><body><div class="wrap">
-<div class="logo" aria-label="CheckFuel">Check<b>fuel</b></div>
+<style>${CSS}</style></head><body><main class="wrap">
 ${body}
-<section class="about"><div><b>את הקבלה הזו חישב CheckFuel</b><span>כמה תעלה הנסיעה לפי הרכב שלכם, כולל כביש&nbsp;6, וחלוקה בין החברים בלחיצה.</span></div><a href="${STORE}">להורדה</a></section>
-</div>${data ? `<script type="application/json" id="d">${JSON.stringify(data).replace(/</g, '\\u003c')}</script><script>${SCRIPT}</script>` : ''}</body></html>`;
+<section class="about"><div><b>חושב ב־CheckFuel</b><span>כמה תעלה כל נסיעה לפי הרכב שלכם, ואיך מתחלקים בלחיצה.</span></div><a href="${STORE}">להורדה בחינם</a></section>
+</main>${dock}${data ? `<script type="application/json" id="d">${JSON.stringify(data).replace(/</g, '\\u003c')}</script><script>${SCRIPT}</script>` : ''}</body></html>`;
 }
 
-// Browser side: the app links per platform; the seats; "שילמתי" (one random token and the typed name per browser, kept in
+// Browser side: the app links per platform; the car; "שילמתי" (one random token and the typed name per browser, kept in
 // localStorage for every bill; whether this browser marked this bill comes from the server); the live count every 15s
-// while the page is on screen; the pump counter's roll on first paint.
+// while the page is on screen; the counter's roll and the car's outline on first paint.
 const SCRIPT = `(function(){
-var D=JSON.parse(document.getElementById('d').textContent),A=${JSON.stringify(APPS)},W=${JSON.stringify(SVG)};
+var D=JSON.parse(document.getElementById('d').textContent),A=${JSON.stringify(APPS)};
+var still=matchMedia('(prefers-reduced-motion: reduce)').matches;
 var ua=navigator.userAgent,android=/Android/i.test(ua),ios=/iPhone|iPad|iPod/i.test(ua)||(/Macintosh/.test(ua)&&'ontouchend' in document);
 Object.keys(A).forEach(function(k){
   var a=A[k],el=document.getElementById(k),play='https://play.google.com/store/apps/details?id='+a.pkg;
@@ -168,48 +174,75 @@ Object.keys(A).forEach(function(k){
   if(k==='bit')el.addEventListener('click',function(){var t=Date.now();setTimeout(function(){if(!document.hidden&&Date.now()-t<3000)location.href=a.ios},1600)});
 });
 var amt=document.getElementById('amt');
-if(!matchMedia('(prefers-reduced-motion: reduce)').matches){amt.classList.add('zero');requestAnimationFrame(function(){requestAnimationFrame(function(){amt.classList.remove('zero')})})}
+if(!still){amt.classList.add('zero');requestAnimationFrame(function(){requestAnimationFrame(function(){amt.classList.remove('zero')})})}
 
 var me={token:'',paid:false,name:''};
 try{me.token=localStorage.getItem('cf-token')||'';me.name=localStorage.getItem('cf-name')||''}catch(e){}
 if(!/^[A-Za-z0-9-]{8,64}$/.test(me.token)){me.token=crypto.randomUUID?crypto.randomUUID():'t'+Date.now()+Math.random().toString(36).slice(2,12);try{localStorage.setItem('cf-token',me.token)}catch(e){}}
-var $=function(id){return document.getElementById(id)},seats=$('seats'),count=$('count'),st=$('status'),stamp=$('stamp'),inp=$('name'),btn=$('paid'),undo=$('undo'),box=$('mark'),title=$('mtitle'),sub=$('msub');
-var state={n:D.paid,names:D.names},shown=0,busy=false;
+var $=function(id){return document.getElementById(id)},ride=$('ride'),who=$('who'),left=$('left'),st=$('status'),inp=$('name'),btn=$('paid'),undo=$('undo'),box=$('mark'),title=$('mtitle'),sub=$('msub'),dock=$('dock');
+var state={n:D.paid,names:D.names},shown=-1,busy=false,people=D.payers+1;
 inp.value=me.name;
 
-function label(n){return n>=D.payers?'כולם שילמו. תודה!':n===0?(D.payers===1?'עוד לא סומן תשלום':'עוד אף אחד מ־'+D.payers+' הנוסעים לא סימן ששילם'):n+' מתוך '+D.payers+' כבר שילמו'}
-function seat(cls,inner,cap){var s=document.createElement('div');s.className='seat '+cls;var d=document.createElement('div');d.className='dot';d.innerHTML=inner;var c=document.createElement('small');c.textContent=cap;s.appendChild(d);s.appendChild(c);return s}
-function draw(){
-  var n=Math.min(state.n,D.payers),names=(state.names||[]).slice(0,n),frag=document.createDocumentFragment();
-  frag.appendChild(seat('driver',W.wheel,'נהג'));
-  for(var i=0;i<D.payers;i++){
-    var s;
-    if(i<n){var nm=names[i]||'';s=seat('paid',nm?'':W.check,nm||'שילם');if(nm)s.firstChild.textContent=nm.trim().charAt(0);if(i>=shown)s.classList.add('pop')}
-    else s=seat('',  '', 'ממתין');
-    frag.appendChild(s);
+// the car: 5 seats, or 8 for more than 5 people; seats fill in order: driver, front passenger, then each row right, left, middle
+var rows=people<=5?2:3,FY=146,GAP=58,LAST=FY+GAP*(rows-1),H=LAST+116;
+var POS=[[50,FY],[130,FY]];for(var r=1;r<rows;r++){var y=FY+GAP*r;POS.push([136,y],[44,y],[90,y])}
+function esc(s){return String(s).replace(/[&<>"]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
+function carSvg(n,names,first){
+  var s='<svg viewBox="0 -4 220 '+(H+4)+'" aria-hidden="true">'
+  +'<defs><linearGradient id="beam" x1="0" y1="1" x2="0" y2="0"><stop offset="0" stop-color="var(--beam)" stop-opacity=".55"/><stop offset="1" stop-color="var(--beam)" stop-opacity="0"/></linearGradient></defs>'
+  +'<g class="beams"><path d="M46 20 76 20 98 -96 4 -96Z" fill="url(#beam)"/><path d="M144 20 174 20 216 -96 122 -96Z" fill="url(#beam)"/></g>'
+  +'<rect class="tyre fade" x="21" y="52" width="10" height="40" rx="4"/><rect class="tyre fade" x="189" y="52" width="10" height="40" rx="4"/>'
+  +'<rect class="tyre fade" x="21" y="'+(H-104)+'" width="10" height="40" rx="4"/><rect class="tyre fade" x="189" y="'+(H-104)+'" width="10" height="40" rx="4"/>'
+  +'<rect class="shell" pathLength="1" x="15" y="124" width="17" height="12" rx="5"/><rect class="shell" pathLength="1" x="188" y="124" width="17" height="12" rx="5"/>'
+  +'<path class="shell" pathLength="1" d="M30 52C30 26 44 14 74 14H146C176 14 190 26 190 52V'+(H-40)+'C190 '+(H-14)+' 176 '+(H-4)+' 146 '+(H-4)+'H74C44 '+(H-4)+' 30 '+(H-14)+' 30 '+(H-40)+'Z"/>'
+  +'<rect class="lamp fade" x="46" y="20" width="30" height="6" rx="3"/><rect class="lamp fade" x="144" y="20" width="30" height="6" rx="3"/>'
+  +'<path class="glass fade" d="M42 124C70 98 150 98 178 124L170 132C148 112 72 112 50 132Z"/>'
+  +'<path class="glass fade" d="M48 '+(LAST+58)+'C72 '+(LAST+70)+' 148 '+(LAST+70)+' 172 '+(LAST+58)+'L178 '+(LAST+66)+'C152 '+(LAST+84)+' 68 '+(LAST+84)+' 42 '+(LAST+66)+'Z"/>'
+  +'<rect class="wheel fade" x="56" y="137" width="28" height="5" rx="2.5"/>';
+  for(var i=0;i<POS.length;i++){
+    var p=POS[i],cls,inner='';
+    if(i===0){cls='driver';inner='<text x="20" y="20">נהג</text>'}
+    else if(i>=people)cls='free';
+    else if(i<=n){var nm=(names[i-1]||'').trim();cls='paid';inner=nm?'<text x="20" y="20">'+esc(nm.charAt(0))+'</text>':'<path class="tick" d="M13 20.5l5 4.5 9.5-10"/>'}
+    else cls='wait';
+    var pop=(first&&!still&&i<people)?' style="animation-delay:'+(.5+i*.07)+'s"':(!first&&cls==='paid'&&i>shown)?'':null;
+    s+='<g transform="translate('+p[0]+' '+p[1]+')"><g class="seat '+cls+(pop!==null?' pop':'')+'"'+(pop||'')+'><rect width="40" height="40" rx="12"/>'+inner+'</g></g>';
   }
-  seats.replaceChildren(frag);shown=n;
-  count.textContent=n+' מתוך '+D.payers;st.textContent=label(n);
-  seats.setAttribute('aria-label','שילמו '+n+' מתוך '+D.payers+(names.length?': '+names.filter(Boolean).join(', '):''));
-  setStamp(me.paid||n>=D.payers,n>=D.payers?'כולם שילמו':'שולם');
-  document.getElementById('bit').classList.toggle('bit',n<D.payers); // all paid: the green button steps back
+  return s+'</svg>';
 }
-function setStamp(on,text){var was=stamp.classList.contains('on');stamp.textContent=text;stamp.classList.toggle('on',on);if(on&&!was){stamp.classList.remove('land');void stamp.offsetWidth;stamp.classList.add('land')}}
+function joinHe(list){return list.length<2?list.join(''):list.slice(0,-1).join(', ')+' ו'+list[list.length-1]}
+function payersOf(n,names){var named=names.filter(Boolean).slice(0,n),rest=n-named.length,parts=named.slice();if(rest)parts.push(named.length?(rest===1?'עוד אחד':'עוד '+rest):(rest===1?'נוסע אחד':rest+' נוסעים'));return joinHe(parts)}
+function whoText(n,names){
+  if(n>=D.payers)return 'כולם שילמו. נסיעה טובה!';
+  if(n===0)return D.payers===1?'הנוסע עוד לא סימן ששילם':'אף אחד מ־'+D.payers+' הנוסעים עוד לא סימן ששילם';
+  return 'כבר שילמו: '+payersOf(n,names);
+}
+function label(n){return n>=D.payers?'כולם שילמו. תודה!':n===0?(D.payers===1?'עוד לא סומן תשלום':'עוד אף אחד מ־'+D.payers+' הנוסעים לא סימן ששילם'):n+' מתוך '+D.payers+' כבר שילמו'}
+function draw(first){
+  var n=Math.min(state.n,D.payers),names=(state.names||[]).slice(0,n);
+  ride.innerHTML=carSvg(n,names,first);
+  if(first&&!still)ride.classList.add('draw');
+  ride.classList.toggle('all',n>=D.payers);
+  who.textContent=whoText(n,names);
+  var w=D.payers-n;left.textContent=n>=D.payers?(names.some(Boolean)?payersOf(n,names):''):n===0?'':w===1?'מחכים לעוד נוסע אחד':'מחכים לעוד '+w+' נוסעים';
+  st.textContent=label(n);shown=n;
+  dock.classList.toggle('away',me.paid||n>=D.payers);
+}
 function renderMe(){
   inp.hidden=me.paid;undo.hidden=!me.paid;btn.hidden=me.paid;box.classList.toggle('done',me.paid);
-  title.textContent=me.paid?'סימנת ששילמת'+(me.name?', תודה '+me.name+'!':'. תודה!'):'העברת? סמנו כאן';
-  sub.textContent=me.paid?'הנהג רואה את זה אצלו באפליקציה':'כדי שהנהג יראה מי כבר שילם';
+  title.textContent=me.paid?(me.name?'תודה, '+me.name+'. המושב שלך ירוק':'תודה. המושב שלך ירוק'):'העברת לנהג?';
+  sub.textContent=me.paid?'הנהג רואה את זה אצלו באפליקציה':'סמנו כאן, והמושב שלכם ברכב יהפוך לירוק';
 }
-// first paint without pops: whoever paid before this visit is already seated
-shown=Math.min(state.n,D.payers);draw();renderMe();
-fetch('/api/bill/paid?id='+D.id+'&token='+encodeURIComponent(me.token)).then(function(r){return r.json()}).then(function(j){me.paid=!!j.mine;renderMe();draw()}).catch(function(){});
+draw(true);renderMe();
+setTimeout(function(){ride.classList.remove('draw')},1600); // later redraws (a new payer) pop only the new seat
+fetch('/api/bill/paid?id='+D.id+'&token='+encodeURIComponent(me.token)).then(function(r){return r.json()}).then(function(j){me.paid=!!j.mine;renderMe();dock.classList.toggle('away',me.paid||state.n>=D.payers)}).catch(function(){});
 
 function send(next){
   if(busy)return;busy=true;var name=inp.value.replace(/\\s+/g,' ').trim().slice(0,20);
   if(next&&name){me.name=name;try{localStorage.setItem('cf-name',name)}catch(e){}}
   fetch('/api/bill/paid',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:D.id,token:me.token,paid:next,name:next?name:''})})
   .then(function(r){return r.ok?r.json():Promise.reject(r.status)})
-  .then(function(j){me.paid=next;state={n:j.paid,names:j.names||[]};if(navigator.vibrate&&next)navigator.vibrate(18);renderMe();draw()})
+  .then(function(j){me.paid=next;state={n:j.paid,names:j.names||[]};if(navigator.vibrate&&next)navigator.vibrate(18);renderMe();draw(false)})
   .catch(function(){sub.textContent='לא הצלחנו לשמור. בדקו את החיבור ונסו שוב'})
   .then(function(){busy=false});
 }
@@ -217,7 +250,7 @@ btn.addEventListener('click',function(){send(true)});
 undo.addEventListener('click',function(){send(false)});
 
 // live: the count and names every 15s while the page is on screen (and on coming back to it), until everyone paid
-function refresh(){if(state.n>=D.payers||document.hidden)return;fetch('/api/bill?ids='+D.id).then(function(r){return r.json()}).then(function(j){var n=j.paid&&j.paid[D.id];if(typeof n==='number'&&(n!==state.n||(j.names&&j.names[D.id]||[]).join()!==(state.names||[]).join())){state={n:n,names:j.names&&j.names[D.id]||[]};draw()}}).catch(function(){})}
+function refresh(){if(state.n>=D.payers||document.hidden)return;fetch('/api/bill?ids='+D.id).then(function(r){return r.json()}).then(function(j){var n=j.paid&&j.paid[D.id];if(typeof n==='number'&&(n!==state.n||(j.names&&j.names[D.id]||[]).join()!==(state.names||[]).join())){state={n:n,names:j.names&&j.names[D.id]||[]};draw(false)}}).catch(function(){})}
 setInterval(refresh,15000);document.addEventListener('visibilitychange',refresh);
 })()`;
 
@@ -227,50 +260,38 @@ export function renderBill(id, bill, paid, names = []) {
   const payers = bill.people - 1;
   const hasRoute = bill.from && bill.to;
   const route = hasRoute ? `${esc(bill.from)} ← ${esc(bill.to)}` : 'חשבון הדלק של הנסיעה';
-  const meta = [`${ltr(money(bill.km))} ק״מ`, bill.roundTrip && 'הלוך-חזור'].filter(Boolean).join(' · ');
+  const meta = `${ltr(money(bill.km))} ק״מ${bill.roundTrip ? ', הלוך-חזור' : ''}`;
   const shekel = (n) => ltr(`₪${money(n)}`);
   const total = Math.round(bill.total);
   const toll = Math.round(bill.toll || 0);
   const each = money(bill.perPerson);
   return page({
-    title: `₪${each} לכל אחד · ${hasRoute ? `${bill.from} ← ${bill.to}` : 'חשבון נסיעה'}`,
-    description: 'הקבלה של הנסיעה. לחצו לתשלום לנהג בביט או בפייבוקס.',
+    title: `₪${each} לכל אחד, ${hasRoute ? `${bill.from} ← ${bill.to}` : 'חשבון נסיעה'}`,
+    description: 'החשבון של הנסיעה. לחצו לתשלום לנהג בביט או בפייבוקס.',
     data: { id, payers, paid, names },
-    body: `<div class="slip"><article class="receipt" aria-label="קבלת הנסיעה">
-<div class="head"><b>קבלת דלק · חשבון נסיעה</b><span class="num">${ltr(bill.createdAt ? dateIL(bill.createdAt) : '')}</span></div>
-<h1 class="route">${route}</h1><p class="meta">${meta}</p>
-<hr class="cut">
-<div class="items num">
-${toll ? `<div class="row"><span>דלק</span><span>${shekel(total - toll)}</span></div><div class="row"><span>כביש 6</span><span>${shekel(toll)}</span></div>` : ''}
-<div class="row total"><span>סה״כ לנסיעה</span><span>${shekel(total)}</span></div>
-<div class="row"><span>מתחלק בין</span><span>${bill.people} אנשים, כולל הנהג</span></div>
-<div class="stamp" id="stamp" aria-hidden="true">שולם</div>
-</div>
-<div class="pump"><p>כל אחד מעביר לנהג</p>
-<div class="amt num" id="amt" aria-label="${each} שקלים"><span class="sh" aria-hidden="true">₪</span><span aria-hidden="true" style="display:flex">${counter(bill.perPerson)}</span></div></div>
-<div class="seats-h"><b>מי כבר שילם</b><span id="count" class="num">${Math.min(paid, payers)} מתוך ${payers}</span></div>
-<div class="seats" id="seats" role="img" aria-label="שילמו ${Math.min(paid, payers)} מתוך ${payers}"></div>
-<p id="status" class="sr" aria-live="polite">${statusText(paid, payers)}</p>
-</article><div class="tear"></div></div>
-<div class="pay">
-<a class="btn bit" id="bit" href="#">לתשלום בביט ${SVG.out}</a>
-<a class="btn" id="paybox" href="#">לתשלום בפייבוקס</a>
-<p class="hint">נפתחת האפליקציה: בוחרים את הנהג ומקלידים ${ltr(`₪${each}`)}</p>
-</div>
-<section class="mark" id="mark" aria-labelledby="mtitle"><div><h2 id="mtitle">העברת? סמנו כאן</h2><p id="msub">כדי שהנהג יראה מי כבר שילם</p></div>
+    body: `<header class="top"><span class="logo" aria-label="CheckFuel">Check<b>fuel</b></span><span class="date num">${ltr(bill.createdAt ? dateIL(bill.createdAt) : '')}</span></header>
+<h1>${route}</h1><p class="meta">${meta}</p>
+<section class="owe" aria-label="הסכום לתשלום"><p>כל אחד מעביר לנהג</p>
+<div class="amt num" id="amt" aria-label="${each} שקלים"><span class="sh" aria-hidden="true">₪</span><span aria-hidden="true" style="display:flex">${counter(bill.perPerson)}</span></div>
+<p class="split num">${shekel(total)} לכל הנסיעה${toll ? `, מזה ${shekel(toll)} בכביש 6` : ''}<br>מתחלק בין ${bill.people} אנשים, כולל הנהג</p></section>
+<p class="how">בביט או בפייבוקס: בוחרים את הנהג ומקלידים ${ltr(`₪${each}`)}</p>
+<section class="ride" aria-label="מי כבר שילם"><div id="ride"></div>
+<p class="who" id="who">${statusText(paid, payers)}</p><p class="left" id="left"></p>
+<p id="status" class="sr" aria-live="polite">${statusText(paid, payers)}</p></section>
+<section class="mark" id="mark" aria-labelledby="mtitle"><div><h2 id="mtitle">העברת לנהג?</h2><p id="msub">סמנו כאן, והמושב שלכם ברכב יהפוך לירוק</p></div>
 <input class="name" id="name" maxlength="20" autocomplete="given-name" placeholder="השם שלך (לא חובה)" aria-label="השם שלך, לא חובה">
-<button class="btn ink" id="paid" type="button">שילמתי ${SVG.check}</button>
-<button class="undo" id="undo" type="button" hidden>טעיתי, עוד לא שילמתי</button></section>`,
+<button class="btn solid" id="paid" type="button">שילמתי</button>
+<button class="undo" id="undo" type="button" hidden>בעצם עוד לא העברתי</button></section>`,
+    dock: `<nav class="dock" id="dock" aria-label="תשלום"><div><a class="btn bit" id="bit" href="#">לתשלום בביט</a><a class="btn pb" id="paybox" href="#">פייבוקס</a></div></nav>`,
   });
 }
 
 const gone = () =>
   page({
-    title: 'החשבון כבר לא פעיל · CheckFuel',
+    title: 'החשבון כבר לא פעיל, CheckFuel',
     description: 'קישורי תשלום של CheckFuel פעילים 30 יום.',
-    body: `<div class="slip"><article class="receipt"><div class="head"><b>קבלת דלק · חשבון נסיעה</b></div>
-<h1 class="route">החשבון הזה כבר לא פעיל</h1><p class="meta" style="margin-top:8px">קישורי תשלום פעילים 30 יום מהנסיעה. אם עוד צריך להעביר, אפשר לבקש מהנהג את הסכום.</p>
-</article><div class="tear"></div></div>`,
+    body: `<header class="top"><span class="logo" aria-label="CheckFuel">Check<b>fuel</b></span></header>
+<h1>החשבון הזה כבר לא פעיל</h1><p class="meta">קישורי תשלום פעילים 30 יום מהנסיעה. אם עוד צריך להעביר, אפשר לבקש מהנהג את הסכום.</p>`,
   });
 
 export async function GET(req) {
